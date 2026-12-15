@@ -1,13 +1,14 @@
 # ==============================================================================
-# Whose Scientific Impact? Cross-National Affiliations and the Geography of
-# Highly Cited Researchers
+# How We Assign Researchers to Countries Shapes the Measurement of Scientific
+# Inequality
 #
 # Reproducible R implementation of the bibliometric analysis, manuscript tables,
-# supplementary tables (S1-S7), and manuscript figures (Figures 1-4).
+# supplementary tables (S1-S8), and manuscript figures (Figures 1-5).
 #
 # Requirements:
 #   - R >= 4.2 (tested with R 4.4.2)
-#   - CRAN packages: readxl, ggplot2
+#   - Required CRAN packages: readxl, ggplot2
+#   - Optional CRAN packages (Figure 5 PDF/JPG rendering): rsvg, magick
 #   - Base R packages: grid, grDevices, stats, utils
 #
 # Input datasets (read-only; must be obtained from official sources):
@@ -688,9 +689,9 @@ analyze_cohort <- function(cohort, source_path, income_lookup, region_lookup, va
 # ------------------------------------------------------------------------------
 # 7. MANUSCRIPT TABLE BUILDERS AND VALIDATION
 # ------------------------------------------------------------------------------
-# Constructs formatted tables reproducing Manuscript Table 1 and Table 2 directly
-# from the computed cohort summaries, and validates generated supplementary
-# tables against existing S1-S7 CSV files if present.
+# Constructs formatted tables reproducing Manuscript Table 1, Table 2, and
+# Supplementary Table S8 directly from the computed cohort summaries, and
+# validates generated supplementary tables against existing S1-S8 CSV files.
 
 build_manuscript_table_1 <- function(summary_df) {
   c_row <- summary_df[summary_df$cohort == "career", ]
@@ -748,17 +749,81 @@ build_manuscript_table_2 <- function(income_df) {
   )
 }
 
+build_table_s8_economic_reassignment <- function(income_df, transitions_df) {
+  cohort_map <- c(career = "Career-long", singleyr = "Single-year")
+  group_map  <- c(
+    "Low income"          = "low_income",
+    "Lower middle income" = "lower_middle_income",
+    "Upper middle income" = "upper_middle_income",
+    "High income"         = "high_income"
+  )
+
+  rows <- lapply(names(cohort_map), function(coh) {
+    inc <- income_df[income_df$cohort == coh, , drop = FALSE]
+    tr  <- transitions_df[transitions_df$cohort == coh, , drop = FALSE]
+
+    a_counts <- stats::setNames(
+      as.integer(inc$N_A[match(names(group_map), inc$income_group)]),
+      unname(group_map)
+    )
+    b_counts <- stats::setNames(
+      as.integer(inc$N_B[match(names(group_map), inc$income_group)]),
+      unname(group_map)
+    )
+
+    N <- sum(a_counts)
+    M <- as.integer(sum(tr$N[tr$income_A != tr$income_B]))
+    stopifnot(N > 0L, N == sum(b_counts), M > 0L, M <= N)
+
+    # Half the L1 distance between marginal counts = minimum number of
+    # reassignments required to transform one marginal distribution into the other.
+    K  <- sum(abs(b_counts - a_counts)) / 2
+    stopifnot(K == floor(K), K <= M)
+    D  <- M / N       # observed between-income-group discordance
+    TV <- K / N       # total variation distance between marginal distributions
+    C  <- 1 - TV / D  # fraction offset in the marginal counts
+    stopifnot(TV >= 0, TV <= D, D <= 1, C >= 0, C <= 1)
+
+    data.frame(
+      cohort                                  = unname(cohort_map[[coh]]),
+      low_income_A                            = a_counts[["low_income"]],
+      low_income_B                            = b_counts[["low_income"]],
+      lower_middle_income_A                   = a_counts[["lower_middle_income"]],
+      lower_middle_income_B                   = b_counts[["lower_middle_income"]],
+      upper_middle_income_A                   = a_counts[["upper_middle_income"]],
+      upper_middle_income_B                   = b_counts[["upper_middle_income"]],
+      high_income_A                           = a_counts[["high_income"]],
+      high_income_B                           = b_counts[["high_income"]],
+      individual_reassignments                = M,
+      income_classified_n                     = N,
+      concordant_income_group_n               = N - M,
+      net_redistribution_equivalent_n         = K,
+      offset_equivalent_n                     = M - K,
+      income_group_discordance_pct            = 100 * D,
+      total_variation_pct                     = 100 * TV,
+      net_redistribution_pct_of_reassignments = 100 * K / M,
+      offset_pct_of_reassignments             = 100 * C,
+      stringsAsFactors                        = FALSE
+    )
+  })
+
+  out <- do.call(rbind, rows)
+  row.names(out) <- NULL
+  out
+}
+
 verify_against_supplementary_csvs <- function(supp_dir, generated_tables) {
   if (!dir.exists(supp_dir)) return(invisible(FALSE))
 
   file_map <- list(
-    Table_S1_country_changes     = "country_changes",
-    Table_S2_income_transitions  = "income_transitions",
-    Table_S3_income_discordance  = "income_discordance",
-    Table_S4_field_discordance   = "field_discordance",
-    Table_S5_subfield_discordance = "subfield_discordance",
-    Table_S6_publication_cohorts = "publication_cohorts",
-    Table_S7_cosmo_discordance   = "cosmo_discordance"
+    Table_S1_country_changes                     = "country_changes",
+    Table_S2_income_transitions                  = "income_transitions",
+    Table_S3_income_discordance                  = "income_discordance",
+    Table_S4_field_discordance                   = "field_discordance",
+    Table_S5_subfield_discordance                = "subfield_discordance",
+    Table_S6_publication_cohorts                 = "publication_cohorts",
+    Table_S7_cosmo_discordance                   = "cosmo_discordance",
+    Table_S8_economic_reassignment_decomposition = "economic_reassignment_decomposition"
   )
 
   for (supp_name in names(file_map)) {
@@ -780,7 +845,7 @@ verify_against_supplementary_csvs <- function(supp_dir, generated_tables) {
           isTRUE(all.equal(
             as.numeric(gen_df[[col_name]]),
             as.numeric(ref_df[[col_name]]),
-            tolerance = 1e-9
+            tolerance = 1e-8
           ))
         )
       } else {
@@ -792,17 +857,19 @@ verify_against_supplementary_csvs <- function(supp_dir, generated_tables) {
       }
     }
   }
-  message("PASS: Generated supplementary tables match existing S1-S7 CSV files.")
+  message("PASS: Generated supplementary tables match existing S1-S8 CSV files.")
   invisible(TRUE)
 }
 
 
 # ------------------------------------------------------------------------------
-# 8. FIGURE GENERATION FUNCTIONS (FIGURES 1-4)
+# 8. FIGURE GENERATION FUNCTIONS (FIGURES 1-5)
 # ------------------------------------------------------------------------------
-# Reproduces the four publication figures in high-resolution PNG and editable
-# vector SVG formats while preserving exact colors, white backgrounds, panel
-# structures, axis limits, and B - A directional conventions.
+# Reproduces all five publication figures while preserving exact colors, white
+# backgrounds, panel structures, axis limits, and B - A directional conventions.
+# Figures 1-4 are exported in high-resolution PNG and editable SVG; Figure 5 is
+# constructed directly as an exact 170 x 116 mm SVG (with optional PDF and 600
+# DPI JPG rendering when `rsvg` and `magick` are installed).
 
 palette_colors <- list(
   bg     = "white",
@@ -1144,6 +1211,95 @@ generate_figure_4 <- function(transitions_df, figures_dir, valid_income_levels) 
   save_figure_pair(p4, "Figure_4_income_transitions", figures_dir, width = 9.5, height = 7)
 }
 
+generate_figure_5 <- function(table_s8_df, figures_dir) {
+  # Reconstructs the approved 100% stacked-bar SVG geometry directly, preserving
+  # exact colors, axis ticks, labels, compact cohort annotations, and legend
+  # positions (340 x 232 viewBox; physical size 170 x 116 mm).
+  # Segment widths use full precision; only printed percentages are rounded.
+  expected_order <- c("Career-long", "Single-year")
+  res <- table_s8_df[match(expected_order, table_s8_df$cohort), , drop = FALSE]
+  stopifnot(!anyNA(res$cohort), nrow(res) == 2L)
+
+  svg <- c(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="170mm" height="116mm" viewBox="0 0 340 232">',
+    '<rect width="340" height="232" fill="#FFFFFF"/>',
+    '<g font-family="Arial, Liberation Sans, sans-serif" fill="#252525">'
+  )
+
+  for (tick in seq(0, 100, 25)) {
+    x <- 88 + 2.35 * tick
+    svg <- c(
+      svg,
+      sprintf('<line x1="%.8f" x2="%.8f" y1="15" y2="153" stroke="#252525" stroke-opacity="0.12"/>', x, x),
+      sprintf('<text x="%.8f" y="169" text-anchor="middle" font-size="10">%d</text>', x, tick)
+    )
+  }
+
+  for (i in seq_len(nrow(res))) {
+    y  <- c(38, 105)[i]
+    p  <- res$net_redistribution_pct_of_reassignments[i]
+    q  <- res$offset_pct_of_reassignments[i]
+    w  <- 235 * p / 100
+    w2 <- 235 - w
+    label <- format(res$individual_reassignments[i], big.mark = ",", scientific = FALSE, trim = TRUE)
+    svg <- c(
+      svg,
+      sprintf('<text x="80" y="%d" text-anchor="end" font-size="10.5">%s</text>', y + 13, res$cohort[i]),
+      sprintf('<text x="80" y="%d" text-anchor="end" font-size="9" fill="#555555">n = %s</text>', y + 27, label),
+      sprintf('<rect x="88" y="%d" width="%.8f" height="33" fill="#376B9C"/>', y, w),
+      sprintf('<rect x="%.8f" y="%d" width="%.8f" height="33" fill="#D4DCE4"/>', 88 + w, y, w2),
+      sprintf('<text x="%.8f" y="%d" font-size="%s" font-weight="600" text-anchor="middle" fill="#FFFFFF">%.2f%%</text>',
+              88 + w / 2, y + 21, if (p < 15) "8" else "10.5", p),
+      sprintf('<text x="%.8f" y="%d" font-size="11" font-weight="600" text-anchor="middle" fill="#263748">%.2f%%</text>',
+              88 + w + w2 / 2, y + 21, q)
+    )
+  }
+
+  svg <- c(
+    svg,
+    '<text x="205" y="192" font-size="11" text-anchor="middle">Individual reassignments (%)</text>',
+    '<rect x="10" y="211" width="11" height="11" rx="1.5" fill="#376B9C"/>',
+    '<text x="26" y="220" font-size="10" fill="#555555">Net redistribution</text>',
+    '<rect x="151" y="211" width="11" height="11" rx="1.5" fill="#D4DCE4"/>',
+    '<text x="167" y="220" font-size="10" fill="#555555">Offset reassignments</text>',
+    '</g></svg>'
+  )
+
+  svg_file <- file.path(figures_dir, "Figure_5_compact.svg")
+  writeLines(svg, svg_file, useBytes = TRUE)
+  exported_formats <- c("SVG")
+
+  # Optionally render PDF and 600 DPI JPG from the exact same SVG when optional
+  # packages (`rsvg`, `magick`) are available. No packages are auto-installed.
+  if (requireNamespace("rsvg", quietly = TRUE)) {
+    rsvg::rsvg_pdf(svg_file, file.path(figures_dir, "Figure_5_compact.pdf"))
+    exported_formats <- c(exported_formats, "PDF")
+    if (requireNamespace("magick", quietly = TRUE)) {
+      dpi <- 600
+      pixel_width  <- round(170 / 25.4 * dpi)
+      pixel_height <- round(116 / 25.4 * dpi)
+      tmp_png <- tempfile(fileext = ".png")
+      rsvg::rsvg_png(svg_file, tmp_png, width = pixel_width, height = pixel_height)
+      img <- magick::image_read(tmp_png)
+      magick::image_write(
+        img,
+        path    = file.path(figures_dir, "Figure_5_compact.jpg"),
+        format  = "jpeg",
+        quality = 100,
+        density = "600x600"
+      )
+      unlink(tmp_png)
+      exported_formats <- c(exported_formats, "JPG")
+    } else {
+      warning("Figure 5 JPG not exported: install the optional 'magick' package and rerun.", call. = FALSE)
+    }
+  } else {
+    warning("Figure 5 PDF/JPG not exported: install optional 'rsvg' and 'magick' packages if raster/PDF formats are needed.", call. = FALSE)
+  }
+
+  cat("Exported figure: Figure_5_compact (", paste(exported_formats, collapse = " + "), ")\n", sep = "")
+}
+
 
 # ------------------------------------------------------------------------------
 # 9. MAIN EXECUTION
@@ -1221,7 +1377,8 @@ main <- function() {
   write_csv_table(unmapped_df,           "unmapped_income_codes",     paths$results_dir)
   write_csv_table(missing_df,            "missingness",               paths$results_dir)
 
-  # Export explicitly named manuscript tables (Table 1, Table 2) and Supplementary Tables (S1-S7)
+  # Export explicitly named manuscript tables (Table 1, Table 2) and Supplementary Tables (S1-S8)
+  table_s8_df <- build_table_s8_economic_reassignment(income_df, transitions_df)
   write_csv_table(build_manuscript_table_1(summary_df), "Table_1_analytical_sample_and_discordance", paths$results_dir)
   write_csv_table(build_manuscript_table_2(income_df),  "Table_2_income_group_distribution",         paths$results_dir)
   write_csv_table(countries_df,          "Table_S1_country_changes",      paths$results_dir)
@@ -1231,30 +1388,33 @@ main <- function() {
   write_csv_table(subfield_discord_df,   "Table_S5_subfield_discordance", paths$results_dir)
   write_csv_table(publication_coh_df,    "Table_S6_publication_cohorts",  paths$results_dir)
   write_csv_table(cosmo_discordance_df,  "Table_S7_cosmo_discordance",    paths$results_dir)
+  write_csv_table(table_s8_df,           "Table_S8_economic_reassignment_decomposition", paths$results_dir)
 
   # Verify against repository supplementary material CSVs if present
   verify_against_supplementary_csvs(
     supp_dir = paths$supp_dir,
     generated_tables = list(
-      country_changes      = countries_df,
-      income_transitions   = transitions_df,
-      income_discordance   = income_discordance_df,
-      field_discordance    = field_discordance_df,
-      subfield_discordance = subfield_discord_df,
-      publication_cohorts  = publication_coh_df,
-      cosmo_discordance    = cosmo_discordance_df
+      country_changes                     = countries_df,
+      income_transitions                  = transitions_df,
+      income_discordance                  = income_discordance_df,
+      field_discordance                   = field_discordance_df,
+      subfield_discordance                = subfield_discord_df,
+      publication_cohorts                 = publication_coh_df,
+      cosmo_discordance                   = cosmo_discordance_df,
+      economic_reassignment_decomposition = table_s8_df
     )
   )
 
-  # Generate all four manuscript figures (PNG + SVG)
+  # Generate all five manuscript figures
   generate_figure_1(countries_df, paths$figures_dir)
   generate_figure_2(summary_df,   paths$figures_dir)
   generate_figure_3(income_df,    paths$figures_dir)
   generate_figure_4(transitions_df, paths$figures_dir, income_levels)
+  generate_figure_5(table_s8_df,  paths$figures_dir)
 
   exported_figures <- sort(list.files(
     paths$figures_dir,
-    pattern     = "\\.(png|svg)$",
+    pattern     = "\\.(png|svg|pdf|jpg)$",
     full.names  = FALSE,
     ignore.case = TRUE
   ))

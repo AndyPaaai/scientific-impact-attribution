@@ -1,6 +1,6 @@
 # R Environment and Package Dependencies
 
-This document specifies the software environment and R packages required to execute [`src/code.R`](src/code.R) and reproduce all statistical analyses, manuscript tables, supplementary tables (S1–S7), and figures (Figures 1–4).
+This document specifies the software environment and R packages required to execute [`src/code.R`](src/code.R) and reproduce all statistical analyses, manuscript tables, supplementary tables (S1–S8), and figures (Figures 1–5).
 
 ---
 
@@ -19,7 +19,16 @@ The analytical script [`src/code.R`](src/code.R) depends exclusively on **two CR
 | Package | Version Used | Minimum Version | Purpose in Pipeline |
 | :--- | :--- | :--- | :--- |
 | `readxl` | `1.4.3` | `>= 1.4.0` | Reads the `"Data"` worksheet from the two Ioannidis (2026, V9) Excel workbooks and the `"List of economies"` worksheet from the World Bank FY2026 classification workbook (`CLASS_2025_07_02.xlsx`) with explicit column typing to minimize memory overhead. |
-| `ggplot2` | `3.5.1` | `>= 3.5.0` | Generates the four publication figures (`Figure_1_country_changes`, `Figure_2_concentration`, `Figure_3_income_groups`, and `Figure_4_income_transitions`). |
+| `ggplot2` | `3.5.1` | `>= 3.5.0` | Generates publication Figures 1–4 (`Figure_1_country_changes`, `Figure_2_concentration`, `Figure_3_income_groups`, and `Figure_4_income_transitions`). |
+
+### Optional CRAN Packages (Figure 5 PDF/JPG Export)
+
+`Table_S8_economic_reassignment_decomposition.csv` and `Figure_5_compact.svg` are generated using **base R only** and do not require additional packages. If you also want `src/code.R` to render `Figure_5_compact.pdf` and 600 DPI `Figure_5_compact.jpg` from the generated SVG, install:
+
+| Optional Package | Purpose |
+| :--- | :--- |
+| `rsvg` | Converts `Figure_5_compact.svg` into vector PDF (`Figure_5_compact.pdf`) and high-resolution raster intermediate. |
+| `magick` | Writes the 600 DPI JPEG version (`Figure_5_compact.jpg`) from the `rsvg`-rendered image. |
 
 ---
 
@@ -47,6 +56,8 @@ Open an R session and run:
 
 ```r
 install.packages(c("readxl", "ggplot2"))
+# Optional (only for Figure 5 PDF/JPG exports):
+# install.packages(c("rsvg", "magick"))
 ```
 
 ### Windows Binary Installation (Recommended on Windows)
